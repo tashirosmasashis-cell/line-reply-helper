@@ -177,10 +177,16 @@ t('最後が自動の返事なら、一覧に出る', wl2.length === 1);
 const wl3 = waitingChats([{ chatId: 'k', chatType: 'USER', profile: { name: '返し済み' }, lastReceivedAt: 1000, lastSentAt: 2000, read: true, latestEvent: { type: 'messageSent', sendId: 's', bizId: 'b', message: { type: 'text', text: 'はい' } } }]);
 t('担当者が返して読んだ会話は、一覧に出ない', wl3.length === 0);
 
-// ---- 答えが返ってこないとき（時間切れ）は、やり直さずに「答えがない」と伝える
-let slowCalls = 0;
-const slow = async () => { slowCalls++; const e = new Error('aborted'); e.name = 'AbortError'; throw e; };
-t('時間切れは「答えがない」と伝え、やり直さない', (await kind(() => ask('gemini', { key: 'k', prompt: 'p' }, slow, nowait))) === 'slow' && slowCalls === 1);
+// ---- 考えている途中の AI を、時間では打ち切らない（5分考えても、答えを受け取る・頼むのは1回だけ）
+{
+  const real = globalThis.setTimeout; let now = 0; const timers = [];   // 時計を早回しする：5分より前に鳴る物を全部鳴らしてから答える
+  globalThis.setTimeout = (f, ms, ...a) => { timers.push({ f: () => f(...a), at: now + ms }); return timers.length; };
+  let asked = 0; let stop = null;
+  const long = async (_u, o) => { asked++; stop = o.signal ?? null; await null; now = 300_000; for (const x of timers) if (x.at <= now) x.f(); if (stop?.aborted) { const e = new Error('aborted'); e.name = 'AbortError'; throw e; } return fake(200, { candidates: [{ content: { parts: [{ text: '遅い答え' }] } }] })(); };
+  const got = await ask('gemini', { key: 'k', prompt: 'p' }, long, nowait).catch((e) => `失敗：${e.kind ?? e.message}`);
+  globalThis.setTimeout = real;
+  t('5分考えている AI を時間で打ち切らず、答えを受け取る', got === '遅い答え' && asked === 1, got);
+}
 
 // ---- 写真の保存（同じ写真は絶対に二重に保存しない・2026-11-01 フォルダの写真と見た目で比べる形に）
 const ph = (id, at, file) => ({ id, at, kind: 'image', imageUrl: 'https://chat-content.line.biz/x/' + (file || id) });
